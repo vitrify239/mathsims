@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>playground</title>
+<meta name="claude:search" content="An interactive math playground with three animated experiments on a dark canvas. Draw a shape and watch Fourier epicycles redraw it, grow Gray-Scott reaction-diffusion Turing patterns, and watch 4000 particles fly apart on the Lorenz butterfly attractor. A generative art and chaos theory toy with sliders and presets.">
+<style>
+:root{--bg:#0b0d12;--panel:rgba(16,19,27,.88);--ink:#ebe8e0;--dim:#8a8f9c;--accent:#ffb86b;--line:rgba(255,255,255,.09)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}
+header{position:fixed;top:0;left:0;right:0;display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:14px 18px;z-index:3;pointer-events:none}
+header>*{pointer-events:auto}
+.brand{font:600 15px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.03em;text-shadow:0 0 6px #000,0 0 12px #000}
+.brand span{color:var(--accent)}
+.brand small{display:block;margin-top:4px;font:400 11px/1 ui-monospace,monospace;color:var(--dim);letter-spacing:.02em}
+nav{display:flex;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px;backdrop-filter:blur(8px)}
+nav button{all:unset;cursor:pointer;padding:6px 13px;border-radius:999px;color:var(--dim);font-size:13px;white-space:nowrap}
+nav button:hover{color:var(--ink)}
+nav button[aria-selected=true]{background:rgba(255,255,255,.11);color:var(--ink)}
+nav button:focus-visible,.btns button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#panel{position:fixed;right:16px;bottom:16px;width:330px;max-height:calc(100% - 88px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 18px 8px;backdrop-filter:blur(10px);z-index:2}
+#panel .top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#panel h2{margin:0;font-size:16px;font-weight:600}
+#toggle{all:unset;cursor:pointer;color:var(--dim);font:12px ui-monospace,monospace;padding:2px 6px;border-radius:6px}
+#toggle:hover{color:var(--ink);background:rgba(255,255,255,.07)}
+#panel.collapsed .body{display:none}
+#panel p{margin:8px 0;color:#c9c6bf}
+.eq{font-family:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;font-size:16px;background:rgba(255,255,255,.035);border-left:2px solid var(--accent);padding:8px 12px;margin:10px 0;line-height:1.95;color:var(--ink)}
+.eq i{font-style:italic}
+.ctl{display:grid;grid-template-columns:1fr auto;gap:0 8px;margin:10px 0}
+.ctl .lab{color:#c9c6bf}
+.ctl output{font:12px ui-monospace,monospace;color:var(--accent);align-self:center}
+.ctl input{grid-column:1/-1;width:100%;margin:4px 0 0;accent-color:var(--accent)}
+.btns{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.btns button{all:unset;cursor:pointer;padding:5px 10px;border:1px solid var(--line);border-radius:8px;font-size:12.5px;background:rgba(255,255,255,.04)}
+.btns button:hover{background:rgba(255,255,255,.1)}
+.btns button.on{border-color:var(--accent);color:var(--accent)}
+.readout{font:12px/1.6 ui-monospace,monospace;color:var(--dim);margin:8px 0}
+.readout b{color:var(--accent);font-weight:500}
+.sub{font-size:12px;color:var(--dim);margin:6px 0 10px}
+#hint{position:fixed;left:18px;bottom:16px;color:#b5b8c2;text-shadow:0 0 6px #000,0 0 12px #000;font-size:13px;pointer-events:none;z-index:2;max-width:calc(100% - 380px)}
+@media (max-width:760px){
+  #panel{left:10px;right:10px;width:auto;bottom:10px;max-height:52%}
+  #hint{bottom:auto;top:96px;max-width:none}
+}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<header>
+  <div class="brand">play<span>ground</span><small>a place of freedom</small></div>
+  <nav role="tablist">
+    <button role="tab" data-exp="epicycles">epicycles</button>
+    <button role="tab" data-exp="turing">turing patterns</button>
+    <button role="tab" data-exp="butterfly">butterfly</button>
+  </nav>
+</header>
+<div id="hint"></div>
+<aside id="panel">
+  <div class="top"><h2 id="ptitle"></h2><button id="toggle" aria-label="Toggle panel">hide</button></div>
+  <div class="body"><div id="pblurb"></div><div id="pctl"></div></div>
+</aside>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const canvas = $('#c'), ctx = canvas.getContext('2d');
+const BG = '#0b0d12', TAU = Math.PI * 2;
+let W = 0, H = 0, DPR = 1, current = null;
+
+// ---------- UI helpers ----------
+function slider(parent, {label, min, max, step, value, fmt = v => v, on}) {
+  const row = document.createElement('label');
+  row.className = 'ctl';
+  row.innerHTML = `<span class="lab">${label}</span><output></output><input type="range" min="${min}" max="${max}" step="${step}" value="${value}">`;
+  const inp = row.querySelector('input'), out = row.querySelector('output');
+  const upd = () => { const v = +inp.value; on(v); out.textContent = fmt(v); };
+  inp.addEventListener('input', upd);
+  parent.appendChild(row);
+  upd();
+  return { set(v) { inp.value = v; upd(); }, refresh() { out.textContent = fmt(+inp.value); } };
+}
+function buttons(parent, list) {
+  const d = document.createElement('div');
+  d.className = 'btns';
+  const els = list.map(([label, fn]) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.addEventListener('click', () => fn(b));
+    d.appendChild(b);
+    return b;
+  });
+  parent.appendChild(d);
+  return els;
+}
+function markOn(group, el) { group.forEach(b => b.classList.toggle('on', b === el)); }
+function el(parent, cls, html = '') {
+  const d = document.createElement('div');
+  d.className = cls; d.innerHTML = html; parent.appendChild(d); return d;
+}
+function fmtSmall(v) { return v < 0.01 ? v.toExponential(1) : v.toFixed(2); }
+// Where the "visual middle" is, given the side panel.
+function viewCenter() {
+  return W > 760 ? { x: (W - 350) / 2, y: H / 2 + 20 } : { x: W / 2, y: H * 0.36 };
+}
+
+// =====================================================================
+// 1. EPICYCLES — draw anything, watch a chain of spinning circles redraw it
+// =====================================================================
+const Epicycles = (() => {
+  const N = 512;
+  let coeffs = [], rel = [], terms = 40, speed = 1, t = 0, trace = [];
+  let drawing = null, userOrigin = null, preset = 'star', termsOut = null;
+
+  function shapePreset(name) {
+    const R = Math.min(W, H) * (W > 760 ? 0.3 : 0.27), pts = [];
+    if (name === 'star') {
+      for (let i = 0; i < 10; i++) {
+        const a = -Math.PI / 2 + i * TAU / 10, r = i % 2 ? R * 0.42 : R;
+        pts.push({ x: r * Math.cos(a), y: r * Math.sin(a) });
+      }
+    } else if (name === 'square') {
+      const s = R * 0.8;
+      pts.push({ x: -s, y: -s }, { x: s, y: -s }, { x: s, y: s }, { x: -s, y: s });
+    } else if (name === 'heart') {
+      const s = R / 16.5;
+      for (let i = 0; i < 400; i++) {
+        const a = i / 400 * TAU;
+        pts.push({ x: 16 * Math.sin(a) ** 3 * s,
+                   y: -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)) * s - R * 0.05 });
+      }
+    } else if (name === 'note') {
+      // a little eighth-note-ish squiggle: a closed curve with a loop and a tail
+      for (let i = 0; i < 600; i++) {
+        const a = i / 600 * TAU;
+        pts.push({ x: R * (0.55 * Math.cos(a) + 0.35 * Math.cos(3 * a + 1) + 0.12 * Math.sin(7 * a)),
+                   y: R * (0.55 * Math.sin(a) - 0.3 * Math.sin(2 * a) + 0.12 * Math.cos(5 * a)) });
+      }
+    }
+    return pts;
+  }
+
+  // resample a closed polyline to n points evenly spaced by arc length
+  function resample(pts, n) {
+    const segs = []; let L = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      const d = Math.hypot(b.x - a.x, b.y - a.y); segs.push(d); L += d;
+    }
+    const out = []; let si = 0, acc = 0;
+    for (let i = 0; i < n; i++) {
+      const target = i * L / n;
+      while (si < segs.length - 1 && acc + segs[si] < target) { acc += segs[si]; si++; }
+      const a = pts[si], b = pts[(si + 1) % pts.length];
+      const u = segs[si] > 0 ? (target - acc) / segs[si] : 0;
+      out.push({ x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u });
+    }
+    return out;
+  }
+
+  // discrete Fourier transform: c_k = (1/N) Σ z_n e^{-2πikn/N}
+  function setShape(pts, origin) {
+    const z = resample(pts, N);
+    let mx = 0, my = 0;
+    for (const p of z) { mx += p.x; my += p.y; }
+    mx /= N; my /= N;
+    rel = z.map(p => ({ x: p.x - mx, y: p.y - my }));
+    userOrigin = origin ? { x: origin.x + mx, y: origin.y + my } : null;
+    coeffs = [];
+    for (let k = -N / 2; k < N / 2; k++) {
+      if (k === 0) continue;
+      let re = 0, im = 0;
+      for (let n = 0; n < N; n++) {
+        const ang = -TAU * k * n / N, c = Math.cos(ang), s = Math.sin(ang);
+        re += rel[n].x * c - rel[n].y * s;
+        im += rel[n].x * s + rel[n].y * c;
+      }
+      re /= N; im /= N;
+      coeffs.push({ k, amp: Math.hypot(re, im), phase: Math.atan2(im, re) });
+    }
+    coeffs.sort((a, b) => b.amp - a.amp);
+    t = 0; trace = [];
+  }
+
+  function tipAt(tt, M) {
+    let x = 0, y = 0; const T = TAU * tt;
+    for (let i = 0; i < M; i++) {
+      const c = coeffs[i];
+      x += c.amp * Math.cos(c.k * T + c.phase);
+      y += c.amp * Math.sin(c.k * T + c.phase);
+    }
+    return { x, y };
+  }
+
+  const origin = () => userOrigin || viewCenter();
+
+  return {
+    title: 'Epicycles',
+    hint: 'Draw any closed shape on the canvas. Circles spinning on circles will redraw it.',
+    blurb: `<p>Every closed curve, even a hand-drawn scribble, is a sum of circles, each spinning at a whole-number speed. The program samples your shape at 512 points and takes the discrete Fourier transform. It then stacks the circles from biggest to smallest.</p>
+      <div class="eq"><i>z</i>(<i>t</i>) = ∑<sub><i>k</i></sub> <i>c<sub>k</sub></i> <i>e</i><sup>2π<i>ikt</i></sup><br>
+      <i>c<sub>k</sub></i> = <sup>1</sup>⁄<sub><i>N</i></sub> ∑<sub><i>n</i>=0</sub><sup><i>N</i>−1</sup> <i>z<sub>n</sub></i> <i>e</i><sup>−2π<i>ikn</i>/<i>N</i></sup></div>
+      <p class="sub">Each term is a circle of radius |<i>c<sub>k</sub></i>| that turns <i>k</i> times per loop. Try the square with few terms: the sharp corners overshoot. That's the Gibbs phenomenon.</p>`,
+    mount(p) {
+      const group = buttons(p, [['star', b => pick('star', b)], ['square', b => pick('square', b)],
+                                ['heart', b => pick('heart', b)], ['squiggle', b => pick('note', b)]]);
+      function pick(name, b) { preset = name; markOn(group, b); setShape(shapePreset(name)); }
+      this._group = group;
+      slider(p, { label: 'circles', min: 0, max: 100, step: 1, value: 60,
+        fmt: () => `${terms} of ${N - 1}`,
+        on: v => { terms = Math.max(1, Math.round(2 ** (v / 100 * 9))); trace = []; } });
+      slider(p, { label: 'speed', min: 0.1, max: 3, step: 0.1, value: 1, fmt: v => v.toFixed(1) + '×', on: v => speed = v });
+      markOn(group, group[0]);
+      preset = 'star';
+      setShape(shapePreset('star'));
+    },
+    resize() { if (!userOrigin && preset) setShape(shapePreset(preset)); },
+    down(x, y) { drawing = [{ x, y }]; },
+    move(x, y) {
+      if (!drawing) return;
+      const l = drawing[drawing.length - 1];
+      if (Math.hypot(x - l.x, y - l.y) > 2) drawing.push({ x, y });
+    },
+    up() {
+      if (drawing && drawing.length > 10) {
+        preset = null; markOn(this._group, null);
+        setShape(drawing, { x: 0, y: 0 });
+      }
+      drawing = null;
+    },
+    frame(dt) {
+      ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H);
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      if (drawing) {
+        ctx.strokeStyle = '#ffb86b'; ctx.lineWidth = 2; ctx.beginPath();
+        drawing.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+        ctx.stroke(); return;
+      }
+      if (!coeffs.length) return;
+      const o = origin(), M = Math.min(terms, coeffs.length);
+
+      // the target shape, faint
+      ctx.strokeStyle = 'rgba(255,255,255,.08)'; ctx.lineWidth = 1; ctx.beginPath();
+      rel.forEach((p, i) => i ? ctx.lineTo(o.x + p.x, o.y + p.y) : ctx.moveTo(o.x + p.x, o.y + p.y));
+      ctx.closePath(); ctx.stroke();
+
+      // advance time, sampling the tip several times per frame for a smooth curve
+      const dT = dt * speed * 0.07, SUB = 6;
+      for (let s = 1; s <= SUB; s++) {
+        const tt = t + dT * s / SUB, p = tipAt(tt, M);
+        trace.push({ x: p.x, y: p.y, t: tt });
+      }
+      t += dT;
+      while (trace.length && t - trace[0].t > 0.995) trace.shift();
+
+      // the circles and arms
+      let x = o.x, y = o.y; const T = TAU * t;
+      const circles = new Path2D(), arms = new Path2D();
+      arms.moveTo(x, y);
+      for (let i = 0; i < M; i++) {
+        const c = coeffs[i];
+        if (c.amp > 0.8) { circles.moveTo(x + c.amp, y); circles.arc(x, y, c.amp, 0, TAU); }
+        x += c.amp * Math.cos(c.k * T + c.phase);
+        y += c.amp * Math.sin(c.k * T + c.phase);
+        arms.lineTo(x, y);
+      }
+      ctx.strokeStyle = 'rgba(130,160,255,.17)'; ctx.lineWidth = 1; ctx.stroke(circles);
+      ctx.strokeStyle = 'rgba(225,230,245,.5)'; ctx.stroke(arms);
+
+      // the trace, fading toward its tail
+      const n = trace.length, CH = 14; ctx.lineWidth = 2.2;
+      for (let c = 0; c < CH; c++) {
+        const a = Math.floor(c * n / CH), b = Math.min(n - 1, Math.floor((c + 1) * n / CH));
+        if (b <= a) continue;
+        ctx.strokeStyle = `rgba(255,184,107,${0.12 + 0.88 * (c + 1) / CH})`;
+        ctx.beginPath(); ctx.moveTo(o.x + trace[a].x, o.y + trace[a].y);
+        for (let j = a + 1; j <= b; j++) ctx.lineTo(o.x + trace[j].x, o.y + trace[j].y);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#fff3dc'; ctx.beginPath(); ctx.arc(x, y, 3.5, 0, TAU); ctx.fill();
+    }
+  };
+})();
+
+// =====================================================================
+// 2. TURING PATTERNS — Gray–Scott reaction–diffusion
+// =====================================================================
+const Turing = (() => {
+  const DA = 1.0, DB = 0.5;
+  let GW, GH, A, B, A2, B2, FX, KY, off, octx, img, buf32, lut;
+  let F = 0.0545, K = 0.062, steps = 10, mapMode = false, painting = false, readout = null;
+  let fS = null, kS = null, mapBtn = null, presetGroup = null;
+  const MAP = { f0: 0.01, f1: 0.08, k0: 0.051, k1: 0.0685 };
+
+  function buildLut() {
+    const stops = [[0, [11, 13, 18]], [0.18, [24, 38, 92]], [0.42, [28, 150, 160]],
+                   [0.68, [255, 184, 107]], [1, [255, 246, 228]]];
+    lut = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      const v = i / 255; let j = 0;
+      while (j < stops.length - 2 && v > stops[j + 1][0]) j++;
+      const [p0, c0] = stops[j], [p1, c1] = stops[j + 1], u = (v - p0) / (p1 - p0);
+      const r = c0[0] + (c1[0] - c0[0]) * u, g = c0[1] + (c1[1] - c0[1]) * u, b = c0[2] + (c1[2] - c0[2]) * u;
+      lut[i] = (255 << 24) | (Math.round(b) << 16) | (Math.round(g) << 8) | Math.round(r);
+    }
+  }
+  function alloc() {
+    const s = Math.sqrt(W * H / 72000);
+    GW = Math.max(64, Math.round(W / s)); GH = Math.max(64, Math.round(H / s));
+    const n = GW * GH;
+    A = new Float32Array(n); B = new Float32Array(n); A2 = new Float32Array(n); B2 = new Float32Array(n);
+    FX = new Float32Array(GW); KY = new Float32Array(GH);
+    off = document.createElement('canvas'); off.width = GW; off.height = GH;
+    octx = off.getContext('2d');
+    img = octx.createImageData(GW, GH); buf32 = new Uint32Array(img.data.buffer);
+    setParams(); seed();
+  }
+  function setParams() {
+    for (let x = 0; x < GW; x++) FX[x] = mapMode ? MAP.f0 + (MAP.f1 - MAP.f0) * x / (GW - 1) : F;
+    for (let y = 0; y < GH; y++) KY[y] = mapMode ? MAP.k1 - (MAP.k1 - MAP.k0) * y / (GH - 1) : K;
+  }
+  function blob(cx, cy, r) {
+    r = Math.round(r);
+    for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+      if (x * x + y * y > r * r) continue;
+      const gx = ((Math.round(cx) + x) % GW + GW) % GW, gy = ((Math.round(cy) + y) % GH + GH) % GH;
+      B[gy * GW + gx] = 1; A[gy * GW + gx] = 0.5;
+    }
+  }
+  function seed() {
+    A.fill(1); B.fill(0);
+    const count = mapMode ? 260 : 16;
+    for (let i = 0; i < count; i++) blob(Math.random() * GW, Math.random() * GH, mapMode ? 2 + Math.random() * 3 : 3 + Math.random() * 6);
+  }
+  function step() {
+    for (let y = 0; y < GH; y++) {
+      const yc = y * GW, ym = (y === 0 ? GH - 1 : y - 1) * GW, yp = (y === GH - 1 ? 0 : y + 1) * GW, k = KY[y];
+      for (let x = 0; x < GW; x++) {
+        const xm = x === 0 ? GW - 1 : x - 1, xp = x === GW - 1 ? 0 : x + 1, i = yc + x, f = FX[x];
+        const a = A[i], b = B[i];
+        const la = 0.2 * (A[yc + xm] + A[yc + xp] + A[ym + x] + A[yp + x])
+                 + 0.05 * (A[ym + xm] + A[ym + xp] + A[yp + xm] + A[yp + xp]) - a;
+        const lb = 0.2 * (B[yc + xm] + B[yc + xp] + B[ym + x] + B[yp + x])
+                 + 0.05 * (B[ym + xm] + B[ym + xp] + B[yp + xm] + B[yp + xp]) - b;
+        const abb = a * b * b;
+        A2[i] = a + DA * la - abb + f * (1 - a);
+        B2[i] = b + DB * lb + abb - (k + f) * b;
+      }
+    }
+    let t = A; A = A2; A2 = t; t = B; B = B2; B2 = t;
+  }
+  function paint(x, y) {
+    blob(x / W * GW, y / H * GH, Math.max(3, Math.round(GW / 90)));
+  }
+  function showAt(x, y) {
+    if (!readout) return;
+    if (mapMode) {
+      const f = FX[Math.min(GW - 1, Math.floor(x / W * GW))], k = KY[Math.min(GH - 1, Math.floor(y / H * GH))];
+      readout.innerHTML = `under cursor: <b>F = ${f.toFixed(4)}</b>, <b>k = ${k.toFixed(4)}</b>`;
+    }
+  }
+  const PRESETS = [['coral', .0545, .062], ['mitosis', .0367, .0649], ['maze', .029, .057],
+                   ['solitons', .03, .062], ['worms', .078, .061], ['chaos', .026, .051]];
+
+  return {
+    title: 'Turing patterns',
+    hint: 'Click and drag to drip in chemical v. Switch on the map to see every pattern at once.',
+    blurb: `<p>Two chemicals spread out and react with each other. <i>u</i> feeds the reaction and <i>v</i> is what it makes. Alan Turing predicted in 1952 that this kind of system can make spots, stripes and labyrinths, the way animal coats do. This is the Gray–Scott model.</p>
+      <div class="eq">∂<i>u</i>/∂<i>t</i> = <i>D<sub>u</sub></i>∇²<i>u</i> − <i>uv</i>² + <i>F</i>(1 − <i>u</i>)<br>
+      ∂<i>v</i>/∂<i>t</i> = <i>D<sub>v</sub></i>∇²<i>v</i> + <i>uv</i>² − (<i>F</i> + <i>k</i>)<i>v</i></div>
+      <p class="sub"><i>F</i> is how fast <i>u</i> is fed in and <i>k</i> is how fast <i>v</i> dies off. Small changes to the two numbers give completely different worlds.</p>`,
+    mount(p) {
+      buildLut();
+      presetGroup = buttons(p, PRESETS.map(([name, f, k]) => [name, b => {
+        if (mapMode) toggleMap();
+        markOn(presetGroup, b); fS.set(f); kS.set(k); seed();
+      }]));
+      fS = slider(p, { label: 'feed F', min: 0.01, max: 0.1, step: 0.0005, value: F, fmt: v => v.toFixed(4), on: v => { F = v; if (GW) setParams(); } });
+      kS = slider(p, { label: 'kill k', min: 0.04, max: 0.075, step: 0.0005, value: K, fmt: v => v.toFixed(4), on: v => { K = v; if (GW) setParams(); } });
+      slider(p, { label: 'steps per frame', min: 1, max: 30, step: 1, value: steps, on: v => steps = v });
+      const toggleMap = () => {
+        mapMode = !mapMode; mapBtn.classList.toggle('on', mapMode);
+        if (mapMode) markOn(presetGroup, null);
+        readout.innerHTML = mapMode ? 'Hover to read <b>F</b> (left → right) and <b>k</b> (bottom → top).' : '';
+        setParams(); seed();
+      };
+      [mapBtn] = buttons(p, [['parameter map', toggleMap], ['reseed', () => seed()], ['clear', () => { A.fill(1); B.fill(0); }]]);
+      readout = el(p, 'readout');
+      markOn(presetGroup, presetGroup[0]);
+      alloc();
+    },
+    resize() { alloc(); },
+    down(x, y) { painting = true; paint(x, y); },
+    move(x, y) { if (painting) paint(x, y); showAt(x, y); },
+    up() { painting = false; },
+    frame() {
+      for (let s = 0; s < steps; s++) step();
+      for (let i = 0, n = GW * GH; i < n; i++) {
+        let v = B[i] * 2.7; v = v < 0 ? 0 : v > 1 ? 1 : v;
+        buf32[i] = lut[(v * 255) | 0];
+      }
+      octx.putImageData(img, 0, 0);
+      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(off, 0, 0, W, H);
+    }
+  };
+})();
+
+// =====================================================================
+// 3. BUTTERFLY — Lorenz attractor and sensitive dependence on initial conditions
+// =====================================================================
+const Butterfly = (() => {
+  const N = 4000, GROUPS = 7;
+  const COLORS = ['#ff5f6d', '#ff9a5a', '#ffd25a', '#7ee081', '#4fd1d9', '#6b8bff', '#c17bff'];
+  const P = new Float64Array(N * 3);
+  let sigma = 10, rho = 28, beta = 8 / 3, speed = 1, yaw = 0.6, pitch = -0.25, auto = true;
+  let drag = null, time = 0, readout = null, frameNo = 0, clearNext = true;
+
+  function cluster() {
+    // 4000 particles on a segment one-thousandth long, ordered by colour
+    for (let i = 0; i < N; i++) {
+      const s = (i / (N - 1) - 0.5) * 1e-3;
+      P[3 * i] = 1 + s; P[3 * i + 1] = 1 + s; P[3 * i + 2] = 20 + s;
+    }
+    time = 0; clearNext = true;
+  }
+  function scatter() {
+    for (let i = 0; i < N; i++) {
+      P[3 * i] = (Math.random() - 0.5) * 50; P[3 * i + 1] = (Math.random() - 0.5) * 50; P[3 * i + 2] = Math.random() * 50;
+    }
+    time = 0; clearNext = true;
+  }
+  function integrate(dt, sub) {
+    for (let s = 0; s < sub; s++) {
+      for (let i = 0; i < 3 * N; i += 3) {
+        const x = P[i], y = P[i + 1], z = P[i + 2];
+        // midpoint (RK2) step
+        const k1x = sigma * (y - x), k1y = x * (rho - z) - y, k1z = x * y - beta * z;
+        const mx = x + k1x * dt / 2, my = y + k1y * dt / 2, mz = z + k1z * dt / 2;
+        P[i] = x + sigma * (my - mx) * dt;
+        P[i + 1] = y + (mx * (rho - mz) - my) * dt;
+        P[i + 2] = z + (mx * my - beta * mz) * dt;
+      }
+      time += dt;
+    }
+  }
+  function spread() {
+    let cx = 0, cy = 0, cz = 0;
+    for (let i = 0; i < 3 * N; i += 3) { cx += P[i]; cy += P[i + 1]; cz += P[i + 2]; }
+    cx /= N; cy /= N; cz /= N;
+    let s = 0;
+    for (let i = 0; i < 3 * N; i += 3) s += (P[i] - cx) ** 2 + (P[i + 1] - cy) ** 2 + (P[i + 2] - cz) ** 2;
+    return Math.sqrt(s / N);
+  }
+
+  return {
+    title: 'The butterfly',
+    hint: 'Drag to rotate. All 4000 particles start within a thousandth of each other.',
+    blurb: `<p>Edward Lorenz's 1963 weather model has just three equations. Start 4000 particles almost exactly together, on a segment 0.001 long, and give each a colour by its position. For a few seconds they move as one point. Then the gap between them grows exponentially until they're scattered across both wings.</p>
+      <div class="eq"><i>ẋ</i> = σ(<i>y</i> − <i>x</i>)<br><i>ẏ</i> = <i>x</i>(ρ − <i>z</i>) − <i>y</i><br><i>ż</i> = <i>xy</i> − β<i>z</i></div>
+      <p class="sub">Nearby paths separate as |δ(<i>t</i>)| ≈ |δ<sub>0</sub>| <i>e</i><sup>λ<i>t</i></sup> with λ ≈ 0.906. That's why forecasts stop being useful after a while. Drop ρ below 24.74 and the chaos stops: every particle spirals into one of two fixed points.</p>`,
+    mount(p) {
+      const g = buttons(p, [['restart from a tiny cluster', b => { markOn(g, b); cluster(); }],
+                            ['scatter everywhere', b => { markOn(g, b); scatter(); }]]);
+      markOn(g, g[0]);
+      slider(p, { label: 'ρ (rho)', min: 0.5, max: 60, step: 0.1, value: rho, fmt: v => v.toFixed(1), on: v => rho = v });
+      slider(p, { label: 'speed', min: 0.1, max: 3, step: 0.1, value: speed, fmt: v => v.toFixed(1) + '×', on: v => speed = v });
+      const [rb] = buttons(p, [['auto-rotate', b => { auto = !auto; b.classList.toggle('on', auto); }]]);
+      rb.classList.add('on');
+      readout = el(p, 'readout');
+      cluster();
+    },
+    resize() { clearNext = true; },
+    down(x, y) { drag = { x, y }; },
+    move(x, y) {
+      if (!drag) return;
+      yaw += (x - drag.x) * 0.008; pitch = Math.max(-1.4, Math.min(1.4, pitch + (y - drag.y) * 0.008));
+      drag = { x, y };
+    },
+    up() { drag = null; },
+    frame(dt) {
+      if (clearNext) { ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H); clearNext = false; }
+      integrate(0.0025, Math.max(1, Math.round(7 * speed)));
+      if (auto && !drag) yaw += dt * 0.12;
+
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = 'rgba(11,13,18,0.16)'; ctx.fillRect(0, 0, W, H);
+      ctx.globalCompositeOperation = 'lighter';
+      const c = viewCenter(), sc = Math.min(W > 760 ? W - 350 : W, H) / 62, D = 140;
+      const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const per = N / GROUPS;
+      for (let g = 0; g < GROUPS; g++) {
+        ctx.fillStyle = COLORS[g]; ctx.globalAlpha = 0.75; ctx.beginPath();
+        for (let j = Math.floor(g * per), e = Math.floor((g + 1) * per); j < e; j++) {
+          const x = P[3 * j], y = P[3 * j + 1], z = P[3 * j + 2] - 25;
+          const px = x * cy - y * sy, py = x * sy + y * cy;
+          const ry = z * cp - py * sp, rz = z * sp + py * cp;
+          const k = D / (D + rz);
+          ctx.rect(c.x + px * sc * k - 0.9, c.y - ry * sc * k - 0.9, 1.8, 1.8);
+        }
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+
+      if (readout && frameNo++ % 6 === 0) {
+        const sp_ = spread();
+        readout.innerHTML = `t = <b>${time.toFixed(1)}</b> · spread of the cloud = <b>${fmtSmall(sp_)}</b>`;
+      }
+    }
+  };
+})();
+
+// ---------- shell ----------
+const EXPS = { epicycles: Epicycles, turing: Turing, butterfly: Butterfly };
+const panel = $('#panel');
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  if (current && current.resize) current.resize();
+}
+function mount(name) {
+  if (!EXPS[name]) name = 'epicycles';
+  current = EXPS[name];
+  document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-selected', b.dataset.exp === name));
+  $('#ptitle').textContent = current.title;
+  $('#pblurb').innerHTML = current.blurb;
+  $('#hint').textContent = current.hint;
+  const ctl = $('#pctl'); ctl.innerHTML = '';
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H);
+  current.mount(ctl);
+  if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
+}
+document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => mount(b.dataset.exp)));
+$('#toggle').addEventListener('click', () => {
+  panel.classList.toggle('collapsed');
+  $('#toggle').textContent = panel.classList.contains('collapsed') ? 'show' : 'hide';
+});
+window.addEventListener('hashchange', () => mount(location.hash.slice(1)));
+
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); current.down?.(e.offsetX, e.offsetY); });
+canvas.addEventListener('pointermove', e => current.move?.(e.offsetX, e.offsetY));
+canvas.addEventListener('pointerup', e => current.up?.(e.offsetX, e.offsetY));
+canvas.addEventListener('pointercancel', e => current.up?.(e.offsetX, e.offsetY));
+
+window.addEventListener('resize', resize);
+resize();
+if (W <= 760) { panel.classList.add('collapsed'); $('#toggle').textContent = 'show'; }
+mount(location.hash.slice(1));
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  current.frame(dt);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
