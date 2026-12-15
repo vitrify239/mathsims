@@ -1,6 +1,4 @@
-# playground
-a place of freedom
-
+# 
 Open `index.html` in a browser. There's no build step and no dependencies. It has three interactive math experiments:
 
 - **epicycles**: draw any closed shape and a chain of spinning circles (a Fourier series) redraws it.
